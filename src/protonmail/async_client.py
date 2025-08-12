@@ -192,36 +192,47 @@ class ProtonMailAsync:
         """
         label_id = label_or_id.id if isinstance(label_or_id, Label) else label_or_id
         count_page = ceil(self.get_messages_count()[5]["Total"] / page_size)
-        args_list = [(page_num, page_size, label_id) for page_num in range(count_page)]
-        page_num, page_size, label_id = args_list[0]
-        params = {
-            "Page": page_num,
-            "PageSize": page_size,
-            "Limit": page_size,
-            "LabelID": label_id,
-            "Sort": "Time",
-            "Desc": "1",
-        }
+
         connector = TCPConnector(limit=100)
         headers = dict(self.session.headers)
         cookies = self.session.cookies.get_dict()
+
         async with ClientSession(
             headers=headers,
             cookies=cookies,
             connector=connector,
         ) as client:
-            response = await client.get(
-                f"{urls_api['mail']}/mail/v4/messages",
-                params=params,
-                proxy=self.proxy,
-                verify_ssl=False,
-            )
-            messages_response = await response.json()
-            messages_lists = messages_response["Messages"]
+            # Create tasks for all pages
+            tasks = []
+            for page_num in range(count_page):
+                params = {
+                    "Page": page_num,
+                    "PageSize": page_size,
+                    "Limit": page_size,
+                    "LabelID": label_id,
+                    "Sort": "Time",
+                    "Desc": "1",
+                }
+                task = client.get(
+                    f"{urls_api['mail']}/mail/v4/messages",
+                    params=params,
+                    proxy=self.proxy,
+                    verify_ssl=False,
+                )
+                tasks.append(task)
 
-            messages_dict = self._flattening_lists(messages_lists)
+            # Execute all requests concurrently
+            responses = await asyncio.gather(*tasks)
+
+            # Collect all messages from all pages
+            all_messages = []
+            for response in responses:
+                messages_response = await response.json()
+                all_messages.extend(messages_response["Messages"])
+
+            # Convert to Message objects
             messages = [
-                self._convert_dict_to_message(message) for message in messages_dict
+                self._convert_dict_to_message(message) for message in all_messages
             ]
 
             return messages
